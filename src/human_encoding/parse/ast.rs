@@ -2,6 +2,7 @@
 
 //! Parsing
 
+use std::ops::Range;
 use std::str;
 use std::sync::Arc;
 
@@ -109,9 +110,11 @@ impl Type {
 /// Token type produced by the logos lexer.
 #[derive(Logos, Debug, Clone, PartialEq)]
 #[logos(skip r"[ \t\r\n]+")] // skip whitespace
-#[logos(skip r"--[^\n]*")] // skip line comments
 enum Token {
-    // Punctuatiions
+    #[regex(r"--[^\n]*")]
+    Comment,
+
+    // Punctuation
     #[token(":=")]
     Assign,
     #[token("->")]
@@ -194,6 +197,71 @@ enum Token {
     Symbol(String),
 }
 
+/// Lexical categories in the human-readable Simplicity encoding.
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum TokenKind {
+    /// A `--` line comment.
+    Comment,
+    /// A combinator or other reserved word.
+    Keyword,
+    /// A `jet_` name.
+    Jet,
+    /// A binary, hexadecimal, or CMR literal.
+    Number,
+    /// A built-in type such as `1`, `2`, or `2^32`.
+    Type,
+    /// An operator or delimiter.
+    Operator,
+    /// A user-defined name.
+    Symbol,
+    /// The underscore placeholder.
+    Wildcard,
+}
+
+/// Iterate over the source tokens and their UTF-8 byte ranges.
+///
+/// Whitespace is omitted. Unrecognized input is skipped so tokenization can
+/// continue in a source file that is being edited.
+pub fn lex(source: &str) -> impl Iterator<Item = (TokenKind, Range<usize>)> + '_ {
+    Token::lexer(source).spanned().filter_map(|(token, span)| {
+        let kind = match token.ok()? {
+            Token::Comment => TokenKind::Comment,
+            Token::Const
+            | Token::AssertL
+            | Token::AssertR
+            | Token::Fail
+            | Token::Disconnect
+            | Token::Case
+            | Token::Comp
+            | Token::Pair
+            | Token::InjL
+            | Token::InjR
+            | Token::Take
+            | Token::Drop
+            | Token::Unit
+            | Token::Iden
+            | Token::Witness => TokenKind::Keyword,
+            Token::Jet(_) => TokenKind::Jet,
+            Token::BinLiteral(_) | Token::HexLiteral(_) | Token::CmrLiteral(_) => TokenKind::Number,
+            Token::One | Token::Two | Token::TwoExp(_) => TokenKind::Type,
+            Token::Assign
+            | Token::Arrow
+            | Token::HashBrace
+            | Token::LParen
+            | Token::RParen
+            | Token::Plus
+            | Token::Star
+            | Token::Colon
+            | Token::RBrace
+            | Token::Question => TokenKind::Operator,
+            Token::Symbol(_) => TokenKind::Symbol,
+            Token::Underscore => TokenKind::Wildcard,
+        };
+        Some((kind, span))
+    })
+}
+
 /// A token together with its source position
 #[derive(Debug, Clone)]
 struct Spanned {
@@ -206,6 +274,10 @@ fn lex_all(input: &str) -> Result<Vec<Spanned>, ErrorSet> {
     let mut lexer: Lexer<'_, Token> = Token::lexer(input);
     let mut tokens = Vec::new();
     while let Some(result) = lexer.next() {
+        if matches!(result, Ok(Token::Comment)) {
+            continue;
+        }
+
         let span = lexer.span();
         // Compute line-column position
         let position = offset_to_position(input, span.start);
@@ -301,6 +373,7 @@ impl Parser {
     /// Human-readable description of the current token for error messages
     fn peek_raw_description(&self) -> Option<String> {
         self.tokens.get(self.pos).map(|s| match &s.token {
+            Token::Comment => unreachable!("comments are skipped by lex_all"),
             Token::Assign => ":=".to_owned(),
             Token::Arrow => "->".to_owned(),
             Token::HashBrace => "#{".to_owned(),
@@ -766,6 +839,30 @@ mod tests {
     use super::*;
 
     use crate::jet::Core;
+
+    #[test]
+    fn editor_lexer_preserves_comments_and_recovers_after_invalid_input() {
+        use TokenKind::*;
+
+        let source = "-- some_weird_$%_comment\nfoo-bar' := ? @ jet_eq_32 : 1 -> 2^32";
+        let tokens: Vec<_> = lex(source)
+            .map(|(kind, span)| (kind, &source[span]))
+            .collect();
+        assert_eq!(
+            tokens,
+            [
+                (Comment, "-- some_weird_$%_comment"),
+                (Symbol, "foo-bar'"),
+                (Operator, ":="),
+                (Operator, "?"),
+                (Jet, "jet_eq_32"),
+                (Operator, ":"),
+                (Type, "1"),
+                (Operator, "->"),
+                (Type, "2^32"),
+            ],
+        );
+    }
 
     #[test]
     fn fixed_vectors() {
