@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 pub use self::error::{Error, ErrorSet};
 pub use self::named_node::NamedCommitNode;
-pub use self::parse::Token;
+pub use self::parse::{FmtToken, Token, TriviaToken};
 
 /// Line/column pair
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]

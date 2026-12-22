@@ -3,8 +3,10 @@
 //! Parsing
 
 mod ast;
+mod fmt_token;
 
 pub use self::ast::Token;
+pub use self::fmt_token::{FmtToken, TriviaToken};
 
 use crate::dag::{Dag, DagLike, InternalSharing};
 use crate::jet::Jet;
